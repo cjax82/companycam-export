@@ -1,0 +1,64 @@
+# Dockhand stack: companycam-export
+# Paste this into Dockhand (Stacks → Create) and set the variables in the stack's
+# Environment Variables tab (see companycam-export.env). Only COMPANYCAM_TOKEN is required.
+services:
+  companycam-export:
+    image: 82jax/companycam-export:1.6.1
+    container_name: companycam-export
+    environment:
+      TZ: America/New_York
+      COMPANYCAM_TOKEN: ${COMPANYCAM_TOKEN:?Set COMPANYCAM_TOKEN in Dockhand}
+      # Project limit and re-check are set on the status page (needs image 1.6.0 or later)
+      PHOTO_DETAILS: ${PHOTO_DETAILS:-true}
+      INCLUDE_ANNOTATED: ${INCLUDE_ANNOTATED:-true}
+      INCLUDE_DELETED: ${INCLUDE_DELETED:-true}
+      DRY_RUN: ${DRY_RUN:-false}
+      PROJECT_IDS: ${PROJECT_IDS:-}
+      PROJECT_QUERY: ${PROJECT_QUERY:-}
+      API_RATE_PER_MIN: ${API_RATE_PER_MIN:-200}
+      DOWNLOAD_WORKERS: ${DOWNLOAD_WORKERS:-6}
+      # --- USB drive (main destination when plugged in) ---
+      USB_PATH: ${USB_PATH:-}                         # blank = server only
+      USB_SUBDIR: ${USB_SUBDIR:-CompanyCam-Export}
+      WAIT_FOR_USB_MINUTES: ${WAIT_FOR_USB_MINUTES:-0}  # keep 0: the drive is re-checked every cycle instead
+      PUSH_ONLY: ${PUSH_ONLY:-false}                  # true = skip CompanyCam, just push held files
+      KEEP_SERVER_COPY: ${KEEP_SERVER_COPY:-false}    # true = keep a full copy on the server as well
+      # --- disk space: stop cleanly before a disk gets this full ---
+      USB_MIN_FREE_PERCENT: ${USB_MIN_FREE_PERCENT:-10}  # starting value; change it on the status page
+      SERVER_MIN_FREE_GB: ${SERVER_MIN_FREE_GB:-50}
+      # --- status page ---
+      UI_PASSWORD: ${UI_PASSWORD:-}                   # optional; user name is "soflo"
+      CHECK_EVERY_MINUTES: ${CHECK_EVERY_MINUTES:-30} # after a run, check again this often
+    ports:
+      - "${UI_PORT:-8484}:8080"                       # status page: http://<server-ip>:8484
+    volumes:
+      # Server folder (create it in File Station first): holds the export only while the
+      # USB drive isn't there, plus small progress files.
+      - type: bind
+        source: ${EXPORT_PATH:-/volume1/docker/companycam-export/export}
+        target: /export
+      # USB drive (File Station: usbshare1 → usually /volumeUSB1/usbshare).
+      # create_host_path lets the stack start even when the drive is unplugged; the exporter
+      # sees the empty stand-in folder, refuses to treat it as the drive, and saves to the server.
+      - type: bind
+        source: ${USB_PATH:-/volume1/docker/companycam-export/usb-not-set}
+        target: /usb
+        bind:
+          create_host_path: true
+    user: "1026:100"   # DSM user, so files stay editable over SMB
+    mem_limit: 1g
+    # Healthy = the status page answers. A password prompt (401) counts as an answer,
+    # so this works with or without UI_PASSWORD.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8080, timeout=5); c.request('GET', '/'); raise SystemExit(c.getresponse().status >= 500)"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped   # standard for all SoFlo containers. Each cycle ends by exiting; Docker
+                              # restarts it, which also reconnects the USB drive. Pause from the
+                              # status page, or Stop in Dockhand, to keep it from running.
